@@ -1,11 +1,11 @@
 /**
  * main.ts
- * MediaFire Proxy with Deno KV (Database) storage.
+ * MediaFire VPN Proxy (Streaming Support)
+ * Fixes: Range Headers, Buffer Issues, User-Agent blocking
  */
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 
-// Deno KV Database ကို ဖွင့်ပါမယ် (Link တွေကို သိမ်းထားဖို့)
 const kv = await Deno.openKv();
 
 const HTML = `
@@ -14,35 +14,35 @@ const HTML = `
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Permanent MF Proxy</title>
+    <title>MF Proxy (VPN Mode)</title>
     <style>
-        body { font-family: sans-serif; background: #111; color: #eee; display: flex; justify-content: center; padding-top: 50px; min-height: 100vh; margin: 0; }
-        .box { background: #222; padding: 25px; border-radius: 10px; width: 90%; max-width: 500px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
-        h2 { text-align: center; color: #4facfe; margin-top: 0; }
-        input { width: 100%; padding: 12px; margin: 10px 0; border-radius: 5px; border: 1px solid #444; background: #333; color: white; box-sizing: border-box; }
-        button { width: 100%; padding: 12px; background: #4facfe; border: none; border-radius: 5px; color: #000; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 10px; }
-        button:hover { background: #00f2fe; }
-        button:disabled { background: #555; cursor: not-allowed; }
+        body { font-family: sans-serif; background: #0f0f0f; color: #eee; display: flex; justify-content: center; padding-top: 50px; min-height: 100vh; margin: 0; }
+        .box { background: #1e1e1e; padding: 25px; border-radius: 12px; width: 90%; max-width: 500px; box-shadow: 0 4px 20px rgba(0,0,0,0.6); border: 1px solid #333; }
+        h2 { text-align: center; color: #ff9f43; margin-top: 0; }
+        input { width: 100%; padding: 12px; margin: 10px 0; border-radius: 6px; border: 1px solid #444; background: #2c2c2c; color: white; box-sizing: border-box; }
+        button { width: 100%; padding: 12px; background: #ff9f43; border: none; border-radius: 6px; color: #000; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 10px; transition: 0.2s; }
+        button:hover { background: #ffb773; }
+        button:disabled { background: #555; cursor: wait; }
         
-        #resultArea { margin-top: 20px; display: none; background: #333; padding: 15px; border-radius: 5px; word-break: break-all; border: 1px solid #444; }
+        #resultArea { margin-top: 20px; display: none; background: #2c2c2c; padding: 15px; border-radius: 6px; border: 1px solid #444; }
         .label { font-size: 12px; color: #aaa; margin-bottom: 5px; }
-        .link { color: #4facfe; font-family: monospace; font-size: 14px; margin-bottom: 10px; display: block; text-decoration: none; }
-        .copy-btn { background: #00b894; margin-top: 5px; color: white; width: auto; padding: 8px 15px; font-size: 14px; }
+        .link { color: #ff9f43; font-family: monospace; font-size: 13px; margin-bottom: 10px; display: block; text-decoration: none; word-break: break-all; }
+        .copy-btn { background: #10ac84; margin-top: 5px; color: white; width: auto; padding: 8px 15px; font-size: 13px; }
     </style>
 </head>
 <body>
     <div class="box">
-        <h2>🔥 Permanent MF Proxy</h2>
+        <h2>🚀 MF Proxy (VPN Mode)</h2>
         <div class="label">MediaFire Link:</div>
         <input type="text" id="mfLink" placeholder="https://mediafire.com/file/...">
         
         <div class="label">Filename (Optional):</div>
-        <input type="text" id="customName" placeholder="e.g. my_movie.mp4">
+        <input type="text" id="customName" placeholder="video.mp4">
         
-        <button id="genBtn" onclick="createLink()">Generate Permanent Link</button>
+        <button id="genBtn" onclick="createLink()">Generate Proxy Link</button>
         
         <div id="resultArea">
-            <div class="label">Your Permanent Link:</div>
+            <div class="label">Proxy Link (Hidden IP):</div>
             <a href="#" id="outLink" class="link" target="_blank"></a>
             <button class="copy-btn" onclick="copy()">Copy</button>
         </div>
@@ -54,13 +54,12 @@ const HTML = `
             const name = document.getElementById('customName').value.trim();
             const btn = document.getElementById('genBtn');
             
-            if (!url) return alert("Link ထည့်ပါဦး");
+            if (!url) return alert("Link ထည့်ပါ");
 
             btn.innerText = "Processing...";
             btn.disabled = true;
 
             try {
-                // Server ကို လှမ်းပြောပြီး Database ထဲသိမ်းခိုင်းမယ်
                 const res = await fetch("/api/create", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -78,7 +77,7 @@ const HTML = `
             } catch (e) {
                 alert("Error: " + e.message);
             } finally {
-                btn.innerText = "Generate Permanent Link";
+                btn.innerText = "Generate Proxy Link";
                 btn.disabled = false;
             }
         }
@@ -92,84 +91,109 @@ const HTML = `
 </html>
 `;
 
+// Helper: User Agent အတု (MediaFire Block မမိအောင်)
+const FAKE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36";
+
 async function handler(req: Request): Promise<Response> {
   const url = new URL(req.url);
 
-  // 1. Home Page
+  // 1. UI Page
   if (url.pathname === "/") {
     return new Response(HTML, { headers: { "content-type": "text/html" } });
   }
 
-  // 2. API: Create & Save Link (Generate ခလုတ်နှိပ်ရင် ဒီကိုရောက်မယ်)
+  // 2. API Create
   if (url.pathname === "/api/create" && req.method === "POST") {
     try {
       const { url: mfUrl, name } = await req.json();
       if (!mfUrl) return new Response("URL missing", { status: 400 });
 
-      // Random Short ID (6လုံး) ဖန်တီးမယ်
+      // Clean URL
+      const cleanUrl = mfUrl.split('?')[0];
       const id = Math.random().toString(36).substring(2, 8);
       
-      // Database ထဲ သိမ်းမယ် ( Key: ["links", id] -> Value: { originalUrl, filename } )
-      await kv.set(["links", id], { mfUrl, name: name || "video.mp4" });
-
+      await kv.set(["links", id], { mfUrl: cleanUrl, name: name || "video.mp4" });
       return new Response(JSON.stringify({ id }), { headers: { "Content-Type": "application/json" } });
     } catch (e) {
-      return new Response("Error creating link", { status: 500 });
+      return new Response("Error", { status: 500 });
     }
   }
 
-  // 3. Proxy Handler (User က Link ကို နှိပ်ရင် ဒီကိုရောက်မယ်)
-  // URL Pattern: /v/xxxxxx
+  // 3. PROXY HANDLER (Video Streaming Logic)
   if (url.pathname.startsWith("/v/")) {
     const id = url.pathname.split("/")[2];
-    
-    // Database ထဲမှာ အဲ့ဒီ ID ရှိမရှိ ရှာမယ်
     const entry = await kv.get(["links", id]);
     
-    if (!entry.value) {
-      return new Response("Link not found or invalid ID", { status: 404 });
-    }
+    if (!entry.value) return new Response("Link expired or invalid", { status: 404 });
 
     const { mfUrl, name } = entry.value as { mfUrl: string, name: string };
 
     try {
-      // --- Step A: MediaFire Page ကို လှမ်းဖတ်မယ် (Scraping) ---
+      // Step A: Link Scraping
+      // ဒီအဆင့်က MediaFire Page ကိုသွားပြီး Download Link အစစ်ကို ရှာတာပါ
       const pageResp = await fetch(mfUrl, {
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/115.0.0.0 Safari/537.36" }
+        headers: { "User-Agent": FAKE_UA }
       });
+      
       const pageHtml = await pageResp.text();
+      
+      // Regex ပိုစုံအောင် ပြင်ထားပါတယ်
+      let directLink = null;
+      const regexList = [
+        /aria-label="Download file"\s+href="([^"]+)"/,
+        /href="([^"]+)"\s+id="downloadButton"/,
+        /kNO\s*=\s*"([^"]+)"/
+      ];
 
-      // Download Link အစစ်ကို ရှာမယ်
-      const match = pageHtml.match(/aria-label="Download file"\s+href="([^"]+)"/) || 
-                    pageHtml.match(/href="([^"]+)"\s+id="downloadButton"/);
-
-      if (!match || !match[1]) {
-        return new Response("MediaFire Direct Link ရှာမတွေ့ပါ။ ဖိုင်ပျက်နေတာ ဖြစ်နိုင်ပါတယ်။", { status: 500 });
+      for (const reg of regexList) {
+        const match = pageHtml.match(reg);
+        if (match && match[1]) {
+            directLink = match[1];
+            break;
+        }
       }
 
-      const directLink = match[1];
+      if (!directLink) return new Response("Cannot find download link. MediaFire might be blocking scrape.", { status: 502 });
 
-      // --- Step B: Streaming (ရေပိုက်သဖွယ် လွှဲပေးခြင်း) ---
-      const headers = new Headers();
-      // Video ရှေ့ကျော်နောက်ဆုတ်လုပ်ဖို့ Range header ကို forward လုပ်ပေးရမယ်
-      const range = req.headers.get("Range");
-      if (range) headers.set("Range", range);
+      // Step B: Streaming with Range Support
+      // Browser က Video ကို အပိုင်းလိုက်တောင်းတဲ့ Header (Range) ကို လက်ခံရယူပါတယ်
+      const rangeHeader = req.headers.get("Range");
+      
+      const upstreamHeaders = new Headers();
+      upstreamHeaders.set("User-Agent", FAKE_UA);
+      if (rangeHeader) {
+        upstreamHeaders.set("Range", rangeHeader);
+      }
 
-      const fileResp = await fetch(directLink, { headers });
+      // MediaFire Link အစစ်ဆီကို Range နဲ့တကွ လှမ်းတောင်းပါမယ်
+      const fileResp = await fetch(directLink, { headers: upstreamHeaders });
 
-      // User ဆီပြန်ပို့မယ့် Header တွေ ပြင်မယ်
-      const respHeaders = new Headers(fileResp.headers);
-      respHeaders.set("Access-Control-Allow-Origin", "*");
-      // Browser မှာ တန်း Download ဖြစ်အောင်
-      respHeaders.set("Content-Disposition", `attachment; filename="${name}"`);
+      // Step C: Response Forwarding
+      // MediaFire က ပြန်ပို့လိုက်တဲ့ Header တွေကို User ဆီ ပြန်လွှဲပေးရပါမယ်
+      const responseHeaders = new Headers();
+      
+      // အရေးကြီးသော Header များ
+      if (fileResp.headers.has("Content-Type")) responseHeaders.set("Content-Type", fileResp.headers.get("Content-Type")!);
+      if (fileResp.headers.has("Content-Length")) responseHeaders.set("Content-Length", fileResp.headers.get("Content-Length")!);
+      if (fileResp.headers.has("Content-Range")) responseHeaders.set("Content-Range", fileResp.headers.get("Content-Range")!);
+      
+      // Seek (ရှေ့ကျော်နောက်ဆုတ်) လုပ်လို့ရအောင်
+      responseHeaders.set("Accept-Ranges", "bytes");
+      
+      // Download name
+      responseHeaders.set("Content-Disposition", `inline; filename="${name}"`);
+      responseHeaders.set("Access-Control-Allow-Origin", "*");
 
+      // 206 (Partial Content) လား 200 (Full Content) လား status ကို ပြန်ပို့ပေးရမယ်
       return new Response(fileResp.body, {
         status: fileResp.status,
-        headers: respHeaders,
+        statusText: fileResp.statusText,
+        headers: responseHeaders,
       });
 
     } catch (e) {
-      return new Response("Server Error: " + e.message, { status: 500 });
+      console.error(e);
+      return new Response("Proxy Error: " + e.message, { status: 500 });
     }
   }
 
